@@ -1,0 +1,1890 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<title>レシート家計簿＆食材リスト（事前DL対応・ブラウザ内OCR版）</title>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js" crossorigin="anonymous"></script>
+<style>
+  :root {
+    --primary: #2563eb;
+    --primary-dark: #1d4ed8;
+    --teal: #0d9488;
+    --expense: #ef4444;
+    --income: #10b981;
+    --bg: #f1f5f9;
+    --card: #ffffff;
+    --text: #1e293b;
+    --sub: #64748b;
+    --border: #e2e8f0;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    height: 100%;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Hiragino Sans", "Noto Sans JP", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    overflow: hidden;
+  }
+  .app-container {
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+    max-width: 480px;
+    margin: 0 auto;
+    background: #f8fafc;
+    box-shadow: 0 0 24px rgba(15, 23, 42, 0.08);
+    position: relative;
+  }
+
+  /* ヘッダー */
+  header {
+    background: var(--card);
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-shrink: 0;
+  }
+  header h1 {
+    font-size: 14px;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .month-selector {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    background: #f1f5f9;
+    padding: 2px 4px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+  }
+  .month-btn {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    width: 24px;
+    height: 24px;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .month-btn:active { background: #e2e8f0; }
+  #currentMonthLabel {
+    font-size: 12px;
+    font-weight: 700;
+    min-width: 82px;
+    text-align: center;
+  }
+
+  /* メイン領域 */
+  main {
+    flex: 1;
+    overflow: hidden;
+    padding: 8px 10px;
+    display: flex;
+    flex-direction: column;
+  }
+  .tab-content {
+    display: none;
+    height: 100%;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .tab-content.active { display: flex; }
+
+  /* 1. 履歴・サマリータブ */
+  .summary-card {
+    background: var(--card);
+    border-radius: 12px;
+    padding: 9px 11px;
+    box-shadow: 0 1px 2px rgba(0,0,0,0.04);
+    margin-bottom: 8px;
+    flex-shrink: 0;
+    border: 1px solid var(--border);
+  }
+  .closing-bar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 4px;
+    padding-bottom: 7px;
+    margin-bottom: 7px;
+    border-bottom: 1px solid #f1f5f9;
+  }
+  .period-text {
+    font-size: 11px;
+    color: var(--sub);
+    font-weight: 600;
+  }
+  .closing-switch-wrap {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .seg-control {
+    display: inline-flex;
+    background: #f1f5f9;
+    border-radius: 8px;
+    padding: 2px;
+    border: 1px solid var(--border);
+  }
+  .seg-btn {
+    border: none;
+    background: transparent;
+    padding: 3px 7px;
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--sub);
+    border-radius: 6px;
+    cursor: pointer;
+  }
+  .seg-btn.active {
+    background: var(--primary);
+    color: #fff;
+    font-weight: 700;
+  }
+  .recalc-btn {
+    background: #eff6ff;
+    color: var(--primary);
+    border: 1px solid #bfdbfe;
+    border-radius: 6px;
+    padding: 3px 6px;
+    font-size: 10px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .recalc-btn:active { background: #dbeafe; }
+
+  .summary-row {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    text-align: center;
+  }
+  .summary-item { padding: 0 2px; min-width: 0; }
+  .summary-item + .summary-item { border-left: 1px solid #f1f5f9; }
+  .summary-label { font-size: 10px; color: var(--sub); font-weight: 600; }
+  .summary-val { font-size: 14px; font-weight: 700; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .val-inc { color: var(--income); }
+  .val-exp { color: var(--expense); }
+
+  .pay-breakdown {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 5px;
+    margin-top: 7px;
+    padding-top: 7px;
+    border-top: 1px solid #f1f5f9;
+  }
+  .pay-box {
+    background: #f8fafc;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 4px 5px;
+    text-align: center;
+    min-width: 0;
+  }
+  .pay-box-label { font-size: 10px; color: var(--sub); font-weight: 600; }
+  .pay-box-val { font-size: 11px; font-weight: 700; color: var(--text); margin-top: 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  .section-bar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 0 2px 4px;
+    font-size: 11px;
+    color: var(--sub);
+    font-weight: 600;
+    flex-shrink: 0;
+  }
+
+  .list-box { flex: 1; overflow-y: auto; padding-right: 2px; }
+  .list-item {
+    background: var(--card);
+    border-radius: 10px;
+    padding: 8px 10px;
+    margin-bottom: 6px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border: 1px solid var(--border);
+  }
+  .item-left { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+  .item-title { font-size: 13px; font-weight: 700; word-break: break-word; }
+  .item-meta { font-size: 10px; color: var(--sub); display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+  .pay-tag {
+    display: inline-block;
+    font-size: 9px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    font-weight: 700;
+    background: #f1f5f9;
+    color: #475569;
+  }
+  .pay-tag.card { background: #ede9fe; color: #5b21b6; }
+  .pay-tag.qr { background: #fef3c7; color: #b45309; }
+  .item-right { display: flex; align-items: center; gap: 6px; margin-left: 6px; flex-shrink: 0; }
+  .del-btn {
+    background: none; border: none; color: #94a3b8; font-size: 14px; padding: 4px; cursor: pointer;
+  }
+  .del-btn:active { color: var(--expense); }
+
+  /* 2. レシート撮影・ブラウザ内OCRタブ */
+  .ocr-init-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 11px;
+    padding: 7px 9px;
+    margin-bottom: 6px;
+    flex-shrink: 0;
+  }
+  .ocr-init-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px;
+  }
+  .btn-preload {
+    background: var(--teal);
+    color: #fff;
+    border: none;
+    border-radius: 8px;
+    padding: 6px 9px;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+  .btn-preload:active { opacity: 0.88; }
+  .btn-preload:disabled { background: #94a3b8; cursor: not-allowed; }
+  .ocr-status-badge {
+    font-size: 10px;
+    font-weight: 700;
+    padding: 3px 8px;
+    border-radius: 999px;
+    background: #f1f5f9;
+    color: #475569;
+    white-space: nowrap;
+  }
+  .ocr-status-badge.loading { background: #fef3c7; color: #b45309; }
+  .ocr-status-badge.ready { background: #dcfce7; color: #166534; }
+  .ocr-status-badge.error { background: #fee2e2; color: #b91c1c; }
+
+  .progress-track {
+    width: 100%;
+    height: 5px;
+    background: #e2e8f0;
+    border-radius: 999px;
+    overflow: hidden;
+    margin-top: 6px;
+  }
+  .progress-fill {
+    height: 100%;
+    width: 0%;
+    background: var(--teal);
+    transition: width 0.2s ease;
+  }
+  .ocr-progress {
+    font-size: 10px;
+    color: var(--sub);
+    margin-top: 4px;
+    line-height: 1.35;
+  }
+
+  .camera-area {
+    background: var(--card);
+    border: 2px dashed #cbd5e1;
+    border-radius: 11px;
+    padding: 7px 9px;
+    text-align: center;
+    margin-bottom: 6px;
+    flex-shrink: 0;
+  }
+  .btn-primary {
+    background: var(--primary); color: #fff; border: none; border-radius: 9px;
+    padding: 8px 10px; font-size: 12px; font-weight: 700; width: 100%; cursor: pointer;
+    display: inline-flex; justify-content: center; align-items: center; gap: 5px;
+  }
+  .btn-primary:active { background: var(--primary-dark); }
+  .btn-secondary {
+    background: #e2e8f0; color: var(--text); border: none; border-radius: 7px;
+    padding: 4px 8px; font-size: 11px; font-weight: 600; cursor: pointer;
+  }
+  .btn-secondary:active { background: #cbd5e1; }
+  .helper-row {
+    display: flex;
+    gap: 5px;
+    margin-top: 5px;
+    justify-content: center;
+    flex-wrap: wrap;
+  }
+  .preview-wrap { margin-top: 5px; display: none; }
+  .preview-wrap img { max-height: 52px; border-radius: 6px; border: 1px solid var(--border); display: block; margin: 0 auto; }
+
+  .parsed-box {
+    background: var(--card);
+    border-radius: 11px;
+    padding: 8px 10px;
+    border: 1px solid var(--border);
+    flex: 1;
+    overflow: hidden;
+    display: none;
+    flex-direction: column;
+  }
+  .raw-ocr-details {
+    margin-bottom: 5px;
+    font-size: 10px;
+    color: var(--sub);
+    flex-shrink: 0;
+  }
+  .raw-ocr-details summary { cursor: pointer; font-weight: 600; }
+  .raw-ocr-textarea {
+    width: 100%;
+    height: 44px;
+    margin-top: 4px;
+    padding: 4px 6px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    font-size: 11px;
+    line-height: 1.3;
+    resize: none;
+    background: #f8fafc;
+    color: var(--text);
+  }
+  .form-row { display: flex; gap: 6px; margin-bottom: 5px; flex-shrink: 0; }
+  .form-row input, .form-row select {
+    flex: 1; padding: 5px 8px; border: 1px solid var(--border); border-radius: 7px; font-size: 12px; min-width: 0; background: #fff;
+  }
+  .parsed-items-scroll {
+    flex: 1;
+    overflow-y: auto;
+    border-top: 1px solid #f1f5f9;
+    border-bottom: 1px solid #f1f5f9;
+  }
+  .parsed-item-row {
+    display: flex; align-items: center; gap: 5px; padding: 4px 0; border-bottom: 1px solid #f8fafc;
+    font-size: 12px;
+  }
+  .parsed-item-row input[type="text"] { flex: 1; padding: 4px 6px; border: 1px solid var(--border); border-radius: 6px; min-width: 0; font-size: 12px; }
+  .parsed-item-row input[type="number"] { width: 64px; padding: 4px 6px; border: 1px solid var(--border); border-radius: 6px; text-align: right; font-size: 12px; }
+  .food-badge {
+    font-size: 10px; padding: 3px 6px; border-radius: 6px; border: 1px solid var(--border);
+    background: #f1f5f9; cursor: pointer; user-select: none; flex-shrink: 0; font-weight: 600;
+  }
+  .food-badge.is-food { background: #dcfce7; color: #166534; border-color: #86efac; }
+
+  /* 3. 収入テンキータブ */
+  .keypad-screen {
+    background: var(--card); border-radius: 12px; padding: 9px 12px;
+    border: 1px solid var(--border); margin-bottom: 8px; text-align: right; flex-shrink: 0;
+  }
+  .keypad-amount { font-size: 24px; font-weight: 700; color: var(--income); letter-spacing: 0.5px; }
+  .cat-chips { display: flex; gap: 6px; margin-bottom: 8px; overflow-x: auto; flex-shrink: 0; }
+  .chip {
+    padding: 5px 11px; border-radius: 999px; border: 1px solid var(--border);
+    background: var(--card); font-size: 11px; font-weight: 600; white-space: nowrap; cursor: pointer;
+  }
+  .chip.active { background: var(--income); color: #fff; border-color: var(--income); font-weight: 700; }
+  .keypad-grid {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; flex: 1;
+  }
+  .key-btn {
+    background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+    font-size: 19px; font-weight: 700; cursor: pointer; display: flex; align-items: center; justify-content: center;
+  }
+  .key-btn:active { background: #e2e8f0; }
+  .key-enter { background: var(--income); color: #fff; border: none; font-size: 15px; }
+
+  /* 4. 食料品リストタブ */
+  .food-controls { display: flex; gap: 6px; margin-bottom: 8px; flex-shrink: 0; }
+  .food-controls input {
+    flex: 1; padding: 7px 10px; border: 1px solid var(--border); border-radius: 8px; font-size: 13px; min-width: 0; background: #fff;
+  }
+  .food-check-item {
+    background: var(--card); border-radius: 10px; padding: 8px 10px; margin-bottom: 6px;
+    display: flex; align-items: center; gap: 9px; border: 1px solid var(--border);
+  }
+  .food-check-item input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--income); cursor: pointer; flex-shrink: 0; }
+  .food-check-item.consumed { opacity: 0.55; background: #f8fafc; }
+  .food-check-item.consumed .item-title { text-decoration: line-through; color: var(--sub); }
+
+  /* 5. 設定・バックアップタブ */
+  .settings-card {
+    background: var(--card); border-radius: 12px; padding: 11px 12px; border: 1px solid var(--border); margin-bottom: 8px;
+  }
+  .settings-card h3 { font-size: 13px; margin-bottom: 5px; }
+  .settings-card p { font-size: 11px; color: var(--sub); margin-bottom: 7px; line-height: 1.45; }
+
+  /* 下部ナビ */
+  nav {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    background: var(--card);
+    border-top: 1px solid var(--border);
+    padding-bottom: env(safe-area-inset-bottom);
+    flex-shrink: 0;
+  }
+  .nav-btn {
+    border: none; background: none; padding: 6px 2px; font-size: 10px;
+    color: var(--sub); display: flex; flex-direction: column; align-items: center; gap: 2px; cursor: pointer;
+    position: relative;
+  }
+  .nav-btn.active { color: var(--primary); font-weight: 700; }
+  .nav-icon { font-size: 16px; line-height: 1; }
+  .nav-badge {
+    position: absolute;
+    top: 3px;
+    right: 12px;
+    background: var(--income);
+    color: #fff;
+    font-size: 9px;
+    font-weight: 700;
+    padding: 0 4px;
+    border-radius: 999px;
+    display: none;
+  }
+
+  /* ローディングオーバーレイ（キャンセルボタン付き） */
+  .loading-overlay {
+    position: fixed; inset: 0; background: rgba(15, 23, 42, 0.74);
+    display: none; flex-direction: column; justify-content: center; align-items: center;
+    color: #fff; z-index: 100; gap: 10px; font-size: 13px; font-weight: 600; padding: 20px; text-align: center;
+  }
+  .spinner {
+    width: 34px; height: 34px; border: 4px solid rgba(255,255,255,0.3);
+    border-top-color: #fff; border-radius: 50%; animation: spin 0.8s linear infinite;
+  }
+  .btn-cancel-overlay {
+    margin-top: 6px;
+    background: rgba(255,255,255,0.18);
+    color: #fff;
+    border: 1px solid rgba(255,255,255,0.45);
+    border-radius: 8px;
+    padding: 7px 14px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* トースト＆確認モーダル */
+  .toast-msg {
+    position: absolute;
+    top: 48px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: rgba(15, 23, 42, 0.92);
+    color: #fff;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 7px 14px;
+    border-radius: 999px;
+    z-index: 60;
+    display: none;
+    max-width: 92%;
+    text-align: center;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+  }
+  .modal-backdrop {
+    position: absolute;
+    inset: 0;
+    background: rgba(15, 23, 42, 0.5);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    z-index: 70;
+  }
+  .modal-card {
+    background: #fff;
+    border-radius: 14px;
+    padding: 14px;
+    width: 100%;
+    max-width: 280px;
+    box-shadow: 0 10px 25px rgba(0,0,0,0.2);
+  }
+  .modal-text {
+    font-size: 12px;
+    font-weight: 700;
+    text-align: center;
+    margin-bottom: 12px;
+    line-height: 1.45;
+  }
+  .modal-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+</style>
+</head>
+<body>
+
+<div class="app-container">
+  <!-- ヘッダー -->
+  <header>
+    <h1><span>📒</span><span>レシート家計簿</span></h1>
+    <div class="month-selector">
+      <button type="button" class="month-btn" id="prevMonthBtn" aria-label="前月度">◀</button>
+      <span id="currentMonthLabel">2026年12月度</span>
+      <button type="button" class="month-btn" id="nextMonthBtn" aria-label="翌月度">▶</button>
+    </div>
+  </header>
+
+  <main>
+    <!-- 1. 履歴・サマリータブ -->
+    <section id="tab-home" class="tab-content active">
+      <div class="summary-card">
+        <div class="closing-bar">
+          <span class="period-text" id="closingPeriodLabel">12/01 〜 12/31</span>
+          <div class="closing-switch-wrap">
+            <div class="seg-control" role="group" aria-label="締め日切り替え">
+              <button type="button" class="seg-btn active" id="btnCloseEnd">月末締め</button>
+              <button type="button" class="seg-btn" id="btnClose10">10日締め</button>
+            </div>
+            <button type="button" class="recalc-btn" id="recalcBtn">再集計</button>
+          </div>
+        </div>
+
+        <div class="summary-row">
+          <div class="summary-item">
+            <div class="summary-label">収入</div>
+            <div class="summary-val val-inc" id="sumIncome">¥0</div>
+          </div>
+          <div class="summary-item">
+            <div class="summary-label">支出合計</div>
+            <div class="summary-val val-exp" id="sumExpense">¥0</div>
+          </div>
+          <div class="summary-item">
+            <div class="summary-label">収支差</div>
+            <div class="summary-val" id="sumBalance">¥0</div>
+          </div>
+        </div>
+
+        <div class="pay-breakdown">
+          <div class="pay-box">
+            <div class="pay-box-label">💳 クレカ</div>
+            <div class="pay-box-val" id="sumCard">¥0</div>
+          </div>
+          <div class="pay-box">
+            <div class="pay-box-label">📱 バーコード</div>
+            <div class="pay-box-val" id="sumQr">¥0</div>
+          </div>
+          <div class="pay-box">
+            <div class="pay-box-label">💴 現金・他</div>
+            <div class="pay-box-val" id="sumCashOther">¥0</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="section-bar">
+        <span>期間内の収支明細</span>
+        <span id="txCountLabel">0件</span>
+      </div>
+
+      <div class="list-box" id="txList"></div>
+    </section>
+
+    <!-- 2. レシート撮影・ブラウザ内OCR（支出）タブ -->
+    <section id="tab-receipt" class="tab-content">
+      <!-- 事前DL・初期化カード -->
+      <div class="ocr-init-card">
+        <div class="ocr-init-top">
+          <button type="button" class="btn-preload" id="preloadOcrBtn">
+            📥 OCR辞書を事前DL・初期化
+          </button>
+          <span class="ocr-status-badge" id="ocrStatusBadge">未読込</span>
+        </div>
+        <div class="progress-track">
+          <div class="progress-fill" id="ocrProgressBar"></div>
+        </div>
+        <div class="ocr-progress" id="ocrProgressText">撮影前に押すとWeb Worker・WASMコア・日本語辞書(jpn+eng)を事前取得します</div>
+      </div>
+
+      <!-- 撮影・操作エリア -->
+      <div class="camera-area">
+        <input type="file" id="receiptInput" accept="image/*" capture="environment" style="display:none">
+        <button type="button" class="btn-primary" id="captureReceiptBtn">
+          📷 レシート撮影・画像選択（ブラウザ内OCR）
+        </button>
+
+        <div class="helper-row">
+          <button type="button" class="btn-secondary" id="reOcrBtn">🔄 再OCR</button>
+          <button type="button" class="btn-secondary" id="manualBtn">手入力</button>
+          <button type="button" class="btn-secondary" id="sampleBtn">サンプル解析テスト</button>
+        </div>
+
+        <div class="preview-wrap" id="previewWrap">
+          <img id="receiptPreview" alt="レシートプレビュー">
+        </div>
+      </div>
+
+      <!-- 抽出結果確認フォーム -->
+      <div class="parsed-box" id="parsedBox">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px; flex-shrink:0;">
+          <span style="font-size:12px; font-weight:700;">抽出結果の確認・修正</span>
+          <button type="button" id="closeParsedBtn" style="border:none; background:none; color:var(--sub); font-size:11px; cursor:pointer;">閉じる</button>
+        </div>
+
+        <details class="raw-ocr-details">
+          <summary>認識テキスト（OCR生データ）を確認・再解析</summary>
+          <textarea id="rawOcrText" class="raw-ocr-textarea" placeholder="OCRで読み取られた文字が表示されます"></textarea>
+          <div style="margin-top:4px; text-align:right;">
+            <button type="button" class="btn-secondary" id="reParseRawBtn">この文字で再抽出</button>
+          </div>
+        </details>
+
+        <div class="form-row">
+          <input type="text" id="parsedStore" maxlength="100" placeholder="店舗名">
+          <input type="date" id="parsedDate">
+        </div>
+        <div class="form-row">
+          <input type="number" id="parsedTotal" min="0" max="100000000" placeholder="合計金額（円）">
+          <select id="parsedPayMethod" aria-label="決済手段">
+            <option value="card">💳 クレカ</option>
+            <option value="qr">📱 バーコード決済</option>
+            <option value="cash">💴 現金</option>
+            <option value="other">その他・不明</option>
+          </select>
+        </div>
+        <div style="display:flex; justify-content:space-between; align-items:center; margin:3px 0; flex-shrink:0;">
+          <span style="font-size:10px; color:var(--sub);">「🥦食材」が緑色のものが在庫へ追加</span>
+          <button type="button" class="btn-secondary" style="padding:3px 7px; font-size:10px;" id="addItemRowBtn">＋品目追加</button>
+        </div>
+        <div class="parsed-items-scroll" id="parsedItemsList"></div>
+        <button type="button" class="btn-primary" style="margin-top:6px; padding:8px; font-size:12px; flex-shrink:0;" id="saveReceiptBtn">
+          この内容で支出＆食材を登録
+        </button>
+      </div>
+    </section>
+
+    <!-- 3. 収入テンキータブ -->
+    <section id="tab-income" class="tab-content">
+      <div class="keypad-screen">
+        <div style="font-size:11px; color:var(--sub);" id="incomeDateDisplay"></div>
+        <div class="keypad-amount">¥<span id="keypadVal">0</span></div>
+      </div>
+      <div class="cat-chips" id="incomeCats">
+        <div class="chip active" data-cat="給与">給与</div>
+        <div class="chip" data-cat="賞与">賞与</div>
+        <div class="chip" data-cat="副業">副業</div>
+        <div class="chip" data-cat="臨時収入">臨時収入</div>
+        <div class="chip" data-cat="その他">その他</div>
+      </div>
+      <div class="keypad-grid">
+        <button type="button" class="key-btn" data-key="7">7</button>
+        <button type="button" class="key-btn" data-key="8">8</button>
+        <button type="button" class="key-btn" data-key="9">9</button>
+        <button type="button" class="key-btn" data-key="4">4</button>
+        <button type="button" class="key-btn" data-key="5">5</button>
+        <button type="button" class="key-btn" data-key="6">6</button>
+        <button type="button" class="key-btn" data-key="1">1</button>
+        <button type="button" class="key-btn" data-key="2">2</button>
+        <button type="button" class="key-btn" data-key="3">3</button>
+        <button type="button" class="key-btn" data-key="C" style="color:var(--expense);">C</button>
+        <button type="button" class="key-btn" data-key="0">0</button>
+        <button type="button" class="key-btn key-enter" id="saveIncomeBtn">登録</button>
+      </div>
+    </section>
+
+    <!-- 4. 食料品リストタブ -->
+    <section id="tab-food" class="tab-content">
+      <div class="food-controls">
+        <input type="text" id="manualFoodInput" maxlength="100" placeholder="食材を手動追加（例：牛乳）">
+        <button type="button" class="btn-secondary" id="addFoodBtn">追加</button>
+        <button type="button" class="btn-secondary" id="clearConsumedBtn" style="color:var(--expense);">済削除</button>
+      </div>
+      <div class="section-bar">
+        <span>食材チェックリスト</span>
+        <span id="foodCountLabel">残り 0品</span>
+      </div>
+      <div class="list-box" id="foodList"></div>
+    </section>
+
+    <!-- 5. 設定・バックアップタブ -->
+    <section id="tab-settings" class="tab-content">
+      <div class="settings-card">
+        <h3>ブラウザ内OCR（Tesseract.js v5）の動作について</h3>
+        <p>
+          外部APIやショートカットは不要です。「📥 OCR辞書を事前DL・初期化」で日本語＋英数字辞書を取得すると、端末ブラウザ内で文字認識を実行します。VPNやアプリ内プレビュー枠でCDN取得が遮断される場合は25秒で自動タイムアウトし、「手入力」へ切り替えられます。
+        </p>
+      </div>
+
+      <div class="settings-card">
+        <h3>データのバックアップ・復元</h3>
+        <p>厳格なデータ形式チェックを行ったうえでJSONファイルの書き出し・復元を行います。</p>
+        <div style="display:flex; gap:8px;">
+          <button type="button" class="btn-secondary" style="flex:1;" id="exportBtn">JSON書き出し</button>
+          <button type="button" class="btn-secondary" style="flex:1;" id="importBtn">JSON読み込み</button>
+          <input type="file" id="importFile" accept=".json,application/json" style="display:none">
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- 下部ナビゲーション（5タブ） -->
+  <nav>
+    <button type="button" class="nav-btn active" data-tab="home">
+      <span class="nav-icon">📊</span><span>履歴</span>
+    </button>
+    <button type="button" class="nav-btn" data-tab="receipt">
+      <span class="nav-icon">🧾</span><span>レシート</span>
+    </button>
+    <button type="button" class="nav-btn" data-tab="income">
+      <span class="nav-icon">💰</span><span>収入入力</span>
+    </button>
+    <button type="button" class="nav-btn" data-tab="food">
+      <span class="nav-icon">🥦</span><span>食材在庫</span>
+      <span class="nav-badge" id="foodNavBadge">0</span>
+    </button>
+    <button type="button" class="nav-btn" data-tab="settings">
+      <span class="nav-icon">⚙️</span><span>設定</span>
+    </button>
+  </nav>
+
+  <!-- トースト通知 -->
+  <div class="toast-msg" id="toastMsg"></div>
+
+  <!-- 確認モーダル -->
+  <div class="modal-backdrop" id="confirmModal">
+    <div class="modal-card">
+      <div class="modal-text" id="confirmText"></div>
+      <div class="modal-actions">
+        <button type="button" class="btn-secondary" id="confirmCancelBtn">キャンセル</button>
+        <button type="button" class="btn-primary" id="confirmOkBtn" style="background:var(--expense);">実行</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ローディングオーバーレイ -->
+<div class="loading-overlay" id="loadingOverlay">
+  <div class="spinner"></div>
+  <div id="loadingOverlayText">ブラウザ内でOCR解析中...</div>
+  <button type="button" class="btn-cancel-overlay" id="cancelOverlayBtn">待機をキャンセルして手入力へ</button>
+</div>
+
+<script>
+  const STORAGE_TX = 'kakeibo_tx_v2';
+  const STORAGE_FOOD = 'kakeibo_food_v2';
+  const STORAGE_CLOSING_MODE = 'kakeibo_closing_mode_v1';
+  const MAX_ITEMS = 5000;
+  const MAX_AMOUNT = 100000000;
+  const OCR_TIMEOUT_MS = 25000;
+
+  // CDNフォールバック候補（jsDelivr -> unpkg）
+  const OCR_CDN_SOURCES = [
+    {
+      name: 'jsDelivr',
+      scriptUrl: 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js',
+      workerPath: 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/worker.min.js',
+      corePath: 'https://cdn.jsdelivr.net/npm/tesseract.js-core@5/tesseract-core.wasm.js',
+      langPath: 'https://tessdata.projectnaptha.com/4.0.0'
+    },
+    {
+      name: 'unpkg',
+      scriptUrl: 'https://unpkg.com/tesseract.js@5.1.1/dist/tesseract.min.js',
+      workerPath: 'https://unpkg.com/tesseract.js@5.1.1/dist/worker.min.js',
+      corePath: 'https://unpkg.com/tesseract.js-core@5.1.0/tesseract-core.wasm.js',
+      langPath: 'https://cdn.jsdelivr.net/npm/@tesseract.js-data/jpn/4.0.0_best_int'
+    }
+  ];
+
+  let transactions = [];
+  let foods = [];
+  let closingMode = 'end';
+  let currentDate = new Date();
+  let keypadStr = '0';
+  let selectedIncomeCat = '給与';
+  let currentParsedItems = [];
+  let lastPreparedCanvas = null;
+  let ocrWorkerPromise = null;
+  let ocrReadyWorker = null;
+  let ocrInitGeneration = 0;
+  let confirmCallback = null;
+  let toastTimer = null;
+
+  const PAY_LABELS = {
+    card: '💳 クレカ',
+    qr: '📱 バーコード',
+    cash: '💴 現金',
+    other: 'その他'
+  };
+
+  // 食料品・飲料判定用ローカル辞書
+  const FOOD_KEYWORDS = [
+    '肉', '鶏', '豚', '牛', '挽肉', 'ハム', 'ベーコン', 'ソーセージ',
+    '魚', '鮭', 'さば', '鮪', 'まぐろ', 'えび', 'いか', '刺身', 'ちくわ', 'かまぼこ', '豆腐', '納豆', '油揚げ',
+    '牛乳', '卵', 'たまご', '玉子', 'チーズ', 'ヨーグルト', 'バター', 'マーガリン',
+    '野菜', 'キャベツ', 'レタス', 'トマト', 'きゅうり', '玉ねぎ', 'たまねぎ', 'じゃがいも', '人参', 'にんじん', '大根', 'ねぎ', 'きのこ', 'しめじ', 'えのき', 'もやし', 'ほうれん草', 'ブロッコリー',
+    '果物', 'りんご', 'バナナ', 'みかん', 'いちご', 'ぶどう',
+    'パン', '食パン', '米', 'お米', 'ごはん', '麺', 'うどん', 'そば', 'パスタ', '中華麺',
+    '調味料', '醤油', 'しょうゆ', '味噌', 'みそ', '砂糖', '塩', '油', 'マヨネーズ', 'ケチャップ', 'だし', 'つゆ', 'カレー', 'カレールー', '缶詰', 'レトルト', '菓子', 'チョコ', 'クッキー', 'スナック', 'アイス',
+    '茶', 'お茶', 'コーヒー', 'ジュース', '水', '飲料', 'ビール', '酒', 'お酒'
+  ];
+
+  const NON_FOOD_KEYWORDS = [
+    '洗剤', '漂白剤', '柔軟剤', 'シャンプー', 'リンス', 'ボディソープ', '歯ブラシ', '歯磨き',
+    'ティッシュ', 'トイレットペーパー', 'ラップ', 'アルミホイル', 'ゴミ袋', 'レジ袋', '袋',
+    'スポンジ', 'マスク', '電池', '電球', '文房具', 'ノート', 'ペン', '靴下', 'タオル',
+    '合計', '小計', '消費税', '外税', '内税', 'お釣り', 'おつり', '預り', 'クレジット', 'paypay', 'ペイペイ', '楽天ペイ', 'd払い', 'au pay'
+  ];
+
+  window.addEventListener('DOMContentLoaded', () => {
+    try {
+      transactions = loadValidatedTransactions(localStorage.getItem(STORAGE_TX));
+      foods = loadValidatedFoods(localStorage.getItem(STORAGE_FOOD));
+      closingMode = localStorage.getItem(STORAGE_CLOSING_MODE) === '10' ? '10' : 'end';
+    } catch {
+      transactions = [];
+      foods = [];
+      closingMode = 'end';
+    }
+
+    document.getElementById('incomeDateDisplay').textContent = formatDateISO(new Date()) + ' の収入';
+    if (closingMode === '10' && new Date().getDate() >= 11) {
+      currentDate.setMonth(currentDate.getMonth() + 1);
+    }
+
+    bindEvents();
+    syncClosingButtons();
+    updateMonthLabel();
+    renderAll();
+  });
+
+  function bindEvents() {
+    document.querySelectorAll('.nav-btn').forEach(btn => {
+      btn.addEventListener('click', () => switchTab(btn.getAttribute('data-tab')));
+    });
+
+    document.getElementById('prevMonthBtn').addEventListener('click', () => changeMonth(-1));
+    document.getElementById('nextMonthBtn').addEventListener('click', () => changeMonth(1));
+    document.getElementById('btnCloseEnd').addEventListener('click', () => setClosingDay('end'));
+    document.getElementById('btnClose10').addEventListener('click', () => setClosingDay('10'));
+    document.getElementById('recalcBtn').addEventListener('click', () => {
+      recalculateSummary();
+      showToast('集計を更新しました');
+    });
+
+    // 事前DL・初期化ボタン
+    document.getElementById('preloadOcrBtn').addEventListener('click', async () => {
+      try {
+        await getTesseractWorker(true);
+        showToast('日本語OCR辞書の準備が完了しました');
+      } catch (err) {
+        showToast(err && err.message ? err.message : 'OCR辞書の取得に失敗しました');
+      }
+    });
+
+    // レシート・ブラウザ内OCR
+    document.getElementById('captureReceiptBtn').addEventListener('click', () => document.getElementById('receiptInput').click());
+    document.getElementById('receiptInput').addEventListener('change', handleReceiptImage);
+    document.getElementById('reOcrBtn').addEventListener('click', reRunOcrOnCurrentImage);
+    document.getElementById('manualBtn').addEventListener('click', openManualReceiptForm);
+    document.getElementById('sampleBtn').addEventListener('click', loadSampleReceipt);
+    document.getElementById('closeParsedBtn').addEventListener('click', resetReceiptForm);
+    document.getElementById('reParseRawBtn').addEventListener('click', reParseFromTextarea);
+    document.getElementById('addItemRowBtn').addEventListener('click', addEmptyParsedItem);
+    document.getElementById('saveReceiptBtn').addEventListener('click', saveReceiptTransaction);
+
+    // ローディングキャンセル
+    document.getElementById('cancelOverlayBtn').addEventListener('click', () => {
+      ocrInitGeneration++;
+      ocrWorkerPromise = null;
+      document.getElementById('loadingOverlay').style.display = 'none';
+      setOcrUiState('error', '未読込', 0, 'OCR待機を中断しました。手入力をご利用ください。');
+      document.getElementById('preloadOcrBtn').disabled = false;
+      openManualReceiptForm();
+    });
+
+    // 収入テンキー
+    document.querySelectorAll('#incomeCats .chip').forEach(chip => {
+      chip.addEventListener('click', () => {
+        document.querySelectorAll('#incomeCats .chip').forEach(c => c.classList.remove('active'));
+        chip.classList.add('active');
+        selectedIncomeCat = sanitizeText(chip.getAttribute('data-cat'), 40, '給与');
+      });
+    });
+    document.querySelectorAll('.key-btn[data-key]').forEach(btn => {
+      btn.addEventListener('click', () => pressKey(btn.getAttribute('data-key')));
+    });
+    document.getElementById('saveIncomeBtn').addEventListener('click', saveIncome);
+
+    // 食材在庫
+    document.getElementById('addFoodBtn').addEventListener('click', addManualFood);
+    document.getElementById('manualFoodInput').addEventListener('keypress', (e) => {
+      if (e.key === 'Enter') addManualFood();
+    });
+    document.getElementById('clearConsumedBtn').addEventListener('click', clearConsumedFoods);
+
+    // 設定・バックアップ
+    document.getElementById('exportBtn').addEventListener('click', exportData);
+    document.getElementById('importBtn').addEventListener('click', () => document.getElementById('importFile').click());
+    document.getElementById('importFile').addEventListener('change', importData);
+
+    // 確認モーダル
+    document.getElementById('confirmCancelBtn').addEventListener('click', closeConfirm);
+    document.getElementById('confirmOkBtn').addEventListener('click', () => {
+      const fn = confirmCallback;
+      closeConfirm();
+      if (typeof fn === 'function') fn();
+    });
+  }
+
+  function setOcrUiState(stateClass, badgeText, percent, detailText) {
+    const badge = document.getElementById('ocrStatusBadge');
+    badge.className = 'ocr-status-badge' + (stateClass ? ' ' + stateClass : '');
+    badge.textContent = badgeText;
+
+    if (typeof percent === 'number') {
+      const clamped = Math.max(0, Math.min(100, Math.round(percent)));
+      document.getElementById('ocrProgressBar').style.width = clamped + '%';
+    }
+    if (detailText) {
+      document.getElementById('ocrProgressText').textContent = detailText;
+      document.getElementById('loadingOverlayText').textContent = detailText;
+    }
+  }
+
+  function showToast(msg) {
+    const el = document.getElementById('toastMsg');
+    el.textContent = String(msg);
+    el.style.display = 'block';
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      el.style.display = 'none';
+    }, 3000);
+  }
+
+  function openConfirm(text, onOk) {
+    document.getElementById('confirmText').textContent = String(text);
+    confirmCallback = onOk;
+    document.getElementById('confirmModal').style.display = 'flex';
+  }
+
+  function closeConfirm() {
+    document.getElementById('confirmModal').style.display = 'none';
+    confirmCallback = null;
+  }
+
+  function saveAll() {
+    try {
+      localStorage.setItem(STORAGE_TX, JSON.stringify(transactions));
+      localStorage.setItem(STORAGE_FOOD, JSON.stringify(foods));
+    } catch {
+      showToast('データの保存に失敗しました');
+    }
+    renderAll();
+  }
+
+  function renderAll() {
+    renderHome();
+    renderFoods();
+  }
+
+  function switchTab(tabId) {
+    document.querySelectorAll('.tab-content').forEach(el => el.classList.remove('active'));
+    document.querySelectorAll('.nav-btn').forEach(el => el.classList.remove('active'));
+    const target = document.getElementById('tab-' + tabId);
+    if (target) target.classList.add('active');
+    const nav = document.querySelector(`.nav-btn[data-tab="${tabId}"]`);
+    if (nav) nav.classList.add('active');
+  }
+
+  function setClosingDay(mode) {
+    closingMode = mode === '10' ? '10' : 'end';
+    try {
+      localStorage.setItem(STORAGE_CLOSING_MODE, closingMode);
+    } catch {}
+    syncClosingButtons();
+    recalculateSummary();
+  }
+
+  function syncClosingButtons() {
+    document.getElementById('btnCloseEnd').classList.toggle('active', closingMode === 'end');
+    document.getElementById('btnClose10').classList.toggle('active', closingMode === '10');
+  }
+
+  function recalculateSummary() {
+    updateMonthLabel();
+    renderHome();
+  }
+
+  function changeMonth(delta) {
+    currentDate.setMonth(currentDate.getMonth() + delta);
+    recalculateSummary();
+  }
+
+  function getBillingRange(targetDate, mode) {
+    const y = targetDate.getFullYear();
+    const m = targetDate.getMonth();
+    if (mode === '10') {
+      const start = new Date(y, m - 1, 11);
+      const end = new Date(y, m, 10);
+      return { startStr: formatDateISO(start), endStr: formatDateISO(end) };
+    } else {
+      const start = new Date(y, m, 1);
+      const end = new Date(y, m + 1, 0);
+      return { startStr: formatDateISO(start), endStr: formatDateISO(end) };
+    }
+  }
+
+  function updateMonthLabel() {
+    const y = currentDate.getFullYear();
+    const m = currentDate.getMonth() + 1;
+    document.getElementById('currentMonthLabel').textContent = `${y}年${m}月度`;
+    const { startStr, endStr } = getBillingRange(currentDate, closingMode);
+    document.getElementById('closingPeriodLabel').textContent =
+      `${startStr.slice(5).replace('-', '/')} 〜 ${endStr.slice(5).replace('-', '/')}`;
+  }
+
+  function formatDateISO(d) {
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  }
+
+  function isValidDateISO(str) {
+    if (typeof str !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(str)) return false;
+    const d = new Date(str + 'T00:00:00Z');
+    return !Number.isNaN(d.getTime()) && formatDateISO(new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())) === str;
+  }
+
+  function sanitizeText(val, maxLen = 100, fallback = '') {
+    if (typeof val !== 'string') return fallback;
+    const cleaned = val.replace(/[\u0000-\u001F\u007F]/g, '').trim();
+    return cleaned.slice(0, maxLen) || fallback;
+  }
+
+  function sanitizeAmount(val) {
+    const num = Number(val);
+    if (!Number.isFinite(num) || num <= 0 || num > MAX_AMOUNT) return null;
+    return Math.round(num);
+  }
+
+  function normalizePayMethod(val) {
+    const s = String(val || '').toLowerCase();
+    if (s === 'card' || /クレジット|credit|visa|master|jcb|amex|カード/.test(s)) return 'card';
+    if (s === 'qr' || /バーコード|qr|paypay|楽天ペイ|d払い|au\s*pay|メルペイ|ラインペイ|line\s*pay|ペイペイ/.test(s)) return 'qr';
+    if (s === 'cash' || /現金|cash/.test(s)) return 'cash';
+    return 'other';
+  }
+
+  function stripDangerousKeys(key, value) {
+    if (key === '__proto__' || key === 'constructor' || key === 'prototype') return undefined;
+    return value;
+  }
+
+  function inferIsFoodLocally(itemName) {
+    const lower = String(itemName || '').toLowerCase();
+    if (!lower.trim()) return false;
+    if (NON_FOOD_KEYWORDS.some(kw => lower.includes(kw.toLowerCase()))) return false;
+    return FOOD_KEYWORDS.some(kw => lower.includes(kw.toLowerCase()));
+  }
+
+  // OCRテキストからのローカル自動抽出エンジン
+  function extractReceiptFromText(rawText) {
+    const lines = String(rawText || '')
+      .replace(/[０-９]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
+      .replace(/[￥¥]/g, '¥')
+      .split(/\r?\n/)
+      .map(l => l.replace(/[\u0000-\u001F\u007F]/g, '').trim())
+      .filter(Boolean);
+
+    const joined = lines.join('\n');
+    const payMethod = normalizePayMethod(joined);
+
+    let detectedDate = formatDateISO(new Date());
+    const fullDateMatch = joined.match(/(20\d{2})\s*[\/\-年]\s*(\d{1,2})\s*[\/\-月]\s*(\d{1,2})/);
+    if (fullDateMatch) {
+      const candidate = `${fullDateMatch[1]}-${fullDateMatch[2].padStart(2, '0')}-${fullDateMatch[3].padStart(2, '0')}`;
+      if (isValidDateISO(candidate)) detectedDate = candidate;
+    } else {
+      const shortDateMatch = joined.match(/\b(\d{1,2})\s*[\/月]\s*(\d{1,2})\b/);
+      if (shortDateMatch) {
+        const y = String(new Date().getFullYear());
+        const candidate = `${y}-${shortDateMatch[1].padStart(2, '0')}-${shortDateMatch[2].padStart(2, '0')}`;
+        if (isValidDateISO(candidate)) detectedDate = candidate;
+      }
+    }
+
+    let storeName = '買い物';
+    for (const line of lines.slice(0, 5)) {
+      if (!/^\d{2,4}[\/\-年]/.test(line) && !/^[¥\d,\s.]+$/.test(line) && !/レシート|領収書|合計|小計|登録番号/.test(line)) {
+        storeName = sanitizeText(line, 100, '買い物');
+        break;
+      }
+    }
+
+    let totalAmount = 0;
+    for (const line of lines) {
+      if (/合計|総額|請求|お買上/.test(line) && !/小計/.test(line)) {
+        const m = line.match(/[¥]?\s*([0-9,]{1,9})\s*円?/);
+        if (m) {
+          const val = sanitizeAmount(m[1].replace(/,/g, ''));
+          if (val !== null) {
+            totalAmount = val;
+            break;
+          }
+        }
+      }
+    }
+
+    const items = [];
+    let itemSum = 0;
+    for (const line of lines) {
+      if (/合計|小計|消費税|外税|内税|お釣り|おつり|預り|クレジット|paypay|ペイペイ|楽天ペイ|d払い|au\s*pay|ポイント|割引|値引|税率/.test(line.toLowerCase())) {
+        continue;
+      }
+      const itemMatch = line.match(/^(.+?)\s+[¥]?\s*([0-9,]{1,7})\s*円?$/);
+      if (itemMatch) {
+        const cleanName = sanitizeText(itemMatch[1].replace(/[・*＊]+$/g, ''), 100, '');
+        const price = sanitizeAmount(itemMatch[2].replace(/,/g, ''));
+        if (cleanName && price !== null && price !== totalAmount) {
+          items.push({
+            name: cleanName,
+            price,
+            is_food: inferIsFoodLocally(cleanName)
+          });
+          itemSum += price;
+        }
+      }
+    }
+
+    if (totalAmount <= 0 && itemSum > 0) {
+      totalAmount = itemSum;
+    }
+
+    return {
+      store_name: storeName,
+      date: detectedDate,
+      total_amount: totalAmount,
+      payment_method: payMethod,
+      items
+    };
+  }
+
+  function loadValidatedTransactions(rawJson) {
+    if (!rawJson) return [];
+    try {
+      const parsed = JSON.parse(rawJson, stripDangerousKeys);
+      if (!Array.isArray(parsed)) return [];
+      const out = [];
+      for (const row of parsed.slice(0, MAX_ITEMS)) {
+        if (!row || typeof row !== 'object') continue;
+        const type = row.type === 'income' ? 'income' : (row.type === 'expense' ? 'expense' : null);
+        const amount = sanitizeAmount(row.amount);
+        const date = isValidDateISO(row.date) ? row.date : null;
+        if (!type || amount === null || !date) continue;
+        out.push({
+          id: typeof row.id === 'number' && Number.isFinite(row.id) ? row.id : Date.now() + out.length,
+          type,
+          title: sanitizeText(row.title, 100, type === 'income' ? '収入' : '支出'),
+          category: sanitizeText(row.category, 40, type === 'income' ? '収入' : 'レシート支出'),
+          payMethod: type === 'expense' ? normalizePayMethod(row.payMethod) : 'other',
+          amount,
+          date
+        });
+      }
+      return out;
+    } catch {
+      return [];
+    }
+  }
+
+  function loadValidatedFoods(rawJson) {
+    if (!rawJson) return [];
+    try {
+      const parsed = JSON.parse(rawJson, stripDangerousKeys);
+      if (!Array.isArray(parsed)) return [];
+      const out = [];
+      for (const row of parsed.slice(0, MAX_ITEMS)) {
+        if (!row || typeof row !== 'object') continue;
+        const name = sanitizeText(row.name, 100, '');
+        if (!name) continue;
+        out.push({
+          id: typeof row.id === 'number' && Number.isFinite(row.id) ? row.id : Date.now() + out.length,
+          name,
+          date: isValidDateISO(row.date) ? row.date : formatDateISO(new Date()),
+          store: sanitizeText(row.store, 100, ''),
+          consumed: Boolean(row.consumed)
+        });
+      }
+      return out;
+    } catch {
+      return [];
+    }
+  }
+
+  function createEl(tag, className, text) {
+    const el = document.createElement(tag);
+    if (className) el.className = className;
+    if (text !== undefined && text !== null) el.textContent = String(text);
+    return el;
+  }
+
+  function renderHome() {
+    const { startStr, endStr } = getBillingRange(currentDate, closingMode);
+
+    const periodList = transactions
+      .filter(t => t.date >= startStr && t.date <= endStr)
+      .sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id);
+
+    let inc = 0;
+    let exp = 0;
+    let cardSum = 0;
+    let qrSum = 0;
+    let cashOtherSum = 0;
+
+    periodList.forEach(t => {
+      if (t.type === 'income') {
+        inc += t.amount;
+      } else {
+        exp += t.amount;
+        if (t.payMethod === 'card') cardSum += t.amount;
+        else if (t.payMethod === 'qr') qrSum += t.amount;
+        else cashOtherSum += t.amount;
+      }
+    });
+
+    document.getElementById('sumIncome').textContent = `¥${inc.toLocaleString()}`;
+    document.getElementById('sumExpense').textContent = `¥${exp.toLocaleString()}`;
+    const bal = inc - exp;
+    const balEl = document.getElementById('sumBalance');
+    balEl.textContent = `${bal >= 0 ? '' : '-'}¥${Math.abs(bal).toLocaleString()}`;
+    balEl.style.color = bal >= 0 ? 'var(--text)' : 'var(--expense)';
+
+    document.getElementById('sumCard').textContent = `¥${cardSum.toLocaleString()}`;
+    document.getElementById('sumQr').textContent = `¥${qrSum.toLocaleString()}`;
+    document.getElementById('sumCashOther').textContent = `¥${cashOtherSum.toLocaleString()}`;
+    document.getElementById('txCountLabel').textContent = `${periodList.length}件`;
+
+    const listEl = document.getElementById('txList');
+    listEl.replaceChildren();
+
+    if (periodList.length === 0) {
+      const empty = createEl('div', '', `この締め期間（${startStr} 〜 ${endStr}）のデータはありません`);
+      empty.style.cssText = 'text-align:center; color:var(--sub); font-size:11px; margin-top:26px;';
+      listEl.appendChild(empty);
+      return;
+    }
+
+    periodList.forEach(t => {
+      const item = createEl('div', 'list-item');
+      const left = createEl('div', 'item-left');
+      left.appendChild(createEl('div', 'item-title', t.title));
+
+      const meta = createEl('div', 'item-meta');
+      meta.appendChild(createEl('span', '', `${t.date} ・ ${t.category || ''}`));
+
+      if (t.type === 'expense') {
+        const pm = normalizePayMethod(t.payMethod);
+        const tagClass = pm === 'card' ? 'pay-tag card' : (pm === 'qr' ? 'pay-tag qr' : 'pay-tag');
+        meta.appendChild(createEl('span', tagClass, PAY_LABELS[pm] || 'その他'));
+      }
+
+      left.appendChild(meta);
+
+      const right = createEl('div', 'item-right');
+      const amt = createEl('div', '', `${t.type === 'income' ? '+' : '-'}¥${t.amount.toLocaleString()}`);
+      amt.style.cssText = `font-weight:700; font-size:13px; color:${t.type === 'income' ? 'var(--income)' : 'var(--expense)'};`;
+
+      const delBtn = createEl('button', 'del-btn', '✕');
+      delBtn.type = 'button';
+      delBtn.setAttribute('aria-label', '削除');
+      delBtn.addEventListener('click', () => {
+        openConfirm('この履歴を削除しますか？', () => {
+          transactions = transactions.filter(row => row.id !== t.id);
+          saveAll();
+          showToast('履歴を削除しました');
+        });
+      });
+
+      right.appendChild(amt);
+      right.appendChild(delBtn);
+      item.appendChild(left);
+      item.appendChild(right);
+      listEl.appendChild(item);
+    });
+  }
+
+  function openManualReceiptForm() {
+    if (!document.getElementById('parsedDate').value) {
+      document.getElementById('parsedDate').value = formatDateISO(new Date());
+    }
+    if (currentParsedItems.length === 0) {
+      currentParsedItems = [{ name: '', price: 0, is_food: true }];
+    }
+    renderParsedItems();
+    document.getElementById('parsedBox').style.display = 'flex';
+  }
+
+  function resetReceiptForm() {
+    currentParsedItems = [];
+    lastPreparedCanvas = null;
+    document.getElementById('rawOcrText').value = '';
+    document.getElementById('parsedStore').value = '';
+    document.getElementById('parsedTotal').value = '';
+    document.getElementById('parsedBox').style.display = 'none';
+    document.getElementById('previewWrap').style.display = 'none';
+  }
+
+  function addEmptyParsedItem() {
+    currentParsedItems.push({ name: '', price: 0, is_food: true });
+    renderParsedItems();
+  }
+
+  // 画像をOCR向けにリサイズ・グレースケール＆高コントラスト化
+  function prepareCanvasForOcr(file, maxWidth = 1400) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('画像読み込みに失敗しました'));
+      reader.onload = (event) => {
+        const img = new Image();
+        img.onerror = () => reject(new Error('画像の展開に失敗しました'));
+        img.onload = () => {
+          let w = img.width;
+          let h = img.height;
+          if (w > maxWidth) {
+            h = Math.round((h * maxWidth) / w);
+            w = maxWidth;
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext('2d');
+          ctx.filter = 'grayscale(100%) contrast(145%)';
+          ctx.drawImage(img, 0, 0, w, h);
+          resolve(canvas);
+        };
+        img.src = String(event.target.result || '');
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  // Tesseract.js スクリプト未ロード時の動的フォールバック読込
+  function ensureTesseractScript(scriptUrl) {
+    return new Promise((resolve, reject) => {
+      if (window.Tesseract && typeof window.Tesseract.createWorker === 'function') {
+        resolve();
+        return;
+      }
+      const existing = document.querySelector(`script[data-ocr-cdn="${scriptUrl}"]`);
+      if (existing) {
+        existing.remove();
+      }
+      const s = document.createElement('script');
+      s.src = scriptUrl;
+      s.crossOrigin = 'anonymous';
+      s.setAttribute('data-ocr-cdn', scriptUrl);
+      s.onload = () => {
+        if (window.Tesseract && typeof window.Tesseract.createWorker === 'function') {
+          resolve();
+        } else {
+          reject(new Error('Tesseractオブジェクトが見つかりません'));
+        }
+      };
+      s.onerror = () => reject(new Error('OCRスクリプトの取得に失敗しました'));
+      document.head.appendChild(s);
+    });
+  }
+
+  // タイムアウト付きWorker生成（無限フリーズ防止）
+  function createWorkerWithTimeout(source, genId, timeoutMs) {
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      let workerRef = null;
+
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        if (workerRef && typeof workerRef.terminate === 'function') {
+          try { workerRef.terminate(); } catch {}
+        }
+        reject(new Error(`${source.name} からのOCR初期化がタイムアウトしました（${Math.round(timeoutMs / 1000)}秒）`));
+      }, timeoutMs);
+
+      (async () => {
+        try {
+          await ensureTesseractScript(source.scriptUrl);
+          if (genId !== ocrInitGeneration) {
+            clearTimeout(timer);
+            return;
+          }
+
+          const worker = await window.Tesseract.createWorker('jpn+eng', 1, {
+            workerBlobURL: false,
+            workerPath: source.workerPath,
+            corePath: source.corePath,
+            langPath: source.langPath,
+            logger: (m) => {
+              if (genId !== ocrInitGeneration || settled) return;
+              const rawPct = typeof m?.progress === 'number' ? Math.round(m.progress * 100) : null;
+              let displayPct = 10;
+              let label = `${source.name}: OCR準備中`;
+
+              if (m?.status === 'loading tesseract core') {
+                displayPct = rawPct !== null ? Math.round(5 + rawPct * 0.2) : 15;
+                label = `${source.name}: WASMコア読込中 (${rawPct ?? 0}%)`;
+              } else if (m?.status === 'initializing tesseract') {
+                displayPct = rawPct !== null ? Math.round(25 + rawPct * 0.15) : 30;
+                label = `${source.name}: Web Worker初期化中 (${rawPct ?? 0}%)`;
+              } else if (m?.status === 'loading language traineddata') {
+                displayPct = rawPct !== null ? Math.round(40 + rawPct * 0.55) : 55;
+                label = `${source.name}: 日本語辞書DL中 (${rawPct ?? 0}%)`;
+              } else if (m?.status === 'initializing api') {
+                displayPct = 96;
+                label = `${source.name}: 辞書展開・API初期化中...`;
+              } else if (m?.status === 'recognizing text') {
+                displayPct = rawPct !== null ? rawPct : 50;
+                label = `レシート文字認識中 (${rawPct ?? 0}%)`;
+              }
+              setOcrUiState('loading', '読込中', displayPct, label);
+            }
+          });
+
+          workerRef = worker;
+          if (settled || genId !== ocrInitGeneration) {
+            clearTimeout(timer);
+            try { await worker.terminate(); } catch {}
+            return;
+          }
+
+          clearTimeout(timer);
+          settled = true;
+          resolve(worker);
+        } catch (err) {
+          if (settled) return;
+          clearTimeout(timer);
+          settled = true;
+          reject(err);
+        }
+      })();
+    });
+  }
+
+  // jsDelivr -> unpkg のCDNフォールバック付きWorker取得
+  async function getTesseractWorker(isManualPreload = false) {
+    if (ocrReadyWorker) {
+      setOcrUiState('ready', '準備完了', 100, 'OCR準備完了（日本語・英数字辞書 読込済）');
+      return ocrReadyWorker;
+    }
+    if (ocrWorkerPromise) {
+      return ocrWorkerPromise;
+    }
+
+    const genId = ++ocrInitGeneration;
+    const preloadBtn = document.getElementById('preloadOcrBtn');
+    preloadBtn.disabled = true;
+    setOcrUiState('loading', '読込中', 5, 'Web Worker・WASMコアを取得開始...');
+
+    ocrWorkerPromise = (async () => {
+      let lastError = null;
+      for (let i = 0; i < OCR_CDN_SOURCES.length; i++) {
+        const src = OCR_CDN_SOURCES[i];
+        try {
+          if (i > 0) {
+            setOcrUiState('loading', '再試行中', 8, `別CDN（${src.name}）へフォールバックして再取得中...`);
+          }
+          const worker = await createWorkerWithTimeout(src, genId, OCR_TIMEOUT_MS);
+          if (genId !== ocrInitGeneration) {
+            throw new Error('初期化がキャンセルされました');
+          }
+          ocrReadyWorker = worker;
+          ocrWorkerPromise = null;
+          preloadBtn.disabled = false;
+          preloadBtn.textContent = '✅ OCR辞書 準備完了';
+          setOcrUiState('ready', '準備完了', 100, `準備完了（${src.name} から日本語・英数字辞書を取得済）`);
+          return worker;
+        } catch (err) {
+          lastError = err;
+          if (genId !== ocrInitGeneration) break;
+        }
+      }
+
+      ocrWorkerPromise = null;
+      preloadBtn.disabled = false;
+      preloadBtn.textContent = '📥 OCR辞書を再DL・初期化';
+      const errMsg = lastError && lastError.message
+        ? lastError.message
+        : '辞書ダウンロードに失敗しました（VPNやプレビュー制限の可能性があります）';
+      setOcrUiState('error', '読込失敗', 0, `${errMsg}。手入力をご利用ください。`);
+      throw new Error(errMsg);
+    })();
+
+    return ocrWorkerPromise;
+  }
+
+  async function handleReceiptImage(e) {
+    const file = e.target.files[0];
+    if (!file) return;
+    e.target.value = '';
+
+    try {
+      const canvas = await prepareCanvasForOcr(file, 1400);
+      lastPreparedCanvas = canvas;
+      const previewImg = document.getElementById('receiptPreview');
+      previewImg.src = canvas.toDataURL('image/jpeg', 0.85);
+      document.getElementById('previewWrap').style.display = 'block';
+      await runBrowserOcrOnCanvas(canvas);
+    } catch (err) {
+      showToast(err && err.message ? err.message : '画像処理に失敗しました');
+      openManualReceiptForm();
+    }
+  }
+
+  async function reRunOcrOnCurrentImage() {
+    if (!lastPreparedCanvas) {
+      showToast('先にレシート画像を撮影・選択してください');
+      return;
+    }
+    await runBrowserOcrOnCanvas(lastPreparedCanvas);
+  }
+
+  async function runBrowserOcrOnCanvas(canvas) {
+    document.getElementById('loadingOverlayText').textContent = ocrReadyWorker
+      ? 'レシート文字を認識中...'
+      : '日本語OCR辞書を取得・初期化中（最大25秒）...';
+    document.getElementById('loadingOverlay').style.display = 'flex';
+    try {
+      const worker = await getTesseractWorker(false);
+      setOcrUiState('loading', '認識中', 50, 'レシート文字認識中...');
+      const { data } = await worker.recognize(canvas);
+      const text = String(data?.text || '');
+      document.getElementById('rawOcrText').value = text;
+      const extracted = extractReceiptFromText(text);
+      showParsedResult(extracted);
+      setOcrUiState('ready', '準備完了', 100, 'OCR完了（必要に応じて項目を修正してください）');
+      showToast('OCR読み取りが完了しました');
+    } catch (err) {
+      showToast('OCR失敗：手入力フォームを開きました');
+      openManualReceiptForm();
+    } finally {
+      document.getElementById('loadingOverlay').style.display = 'none';
+    }
+  }
+
+  function reParseFromTextarea() {
+    const text = document.getElementById('rawOcrText').value;
+    showParsedResult(extractReceiptFromText(text));
+    showToast('生テキストから再抽出しました');
+  }
+
+  function loadSampleReceipt() {
+    const today = formatDateISO(new Date());
+    const sampleText = [
+      'ライフ 枚方店',
+      today,
+      '国産若鶏むね肉 ¥398',
+      'おいしい牛乳 1000ml ¥238',
+      'たまご 10個入 ¥258',
+      'キャベツ 1玉 ¥198',
+      '食器用洗剤 詰替 ¥328',
+      '合計 ¥1,420 PayPay'
+    ].join('\n');
+    document.getElementById('rawOcrText').value = sampleText;
+    showParsedResult(extractReceiptFromText(sampleText));
+    showToast('サンプル文面を解析しました');
+  }
+
+  function showParsedResult(data) {
+    const safeObj = data && typeof data === 'object' ? data : {};
+    document.getElementById('parsedStore').value = sanitizeText(safeObj.store_name, 100, '買い物');
+    document.getElementById('parsedDate').value = isValidDateISO(safeObj.date) ? safeObj.date : formatDateISO(new Date());
+    const amt = sanitizeAmount(safeObj.total_amount);
+    document.getElementById('parsedTotal').value = amt !== null ? amt : '';
+    document.getElementById('parsedPayMethod').value = normalizePayMethod(safeObj.payment_method);
+
+    const rawItems = Array.isArray(safeObj.items) ? safeObj.items.slice(0, 200) : [];
+    currentParsedItems = rawItems.map(item => ({
+      name: sanitizeText(item?.name, 100, ''),
+      price: sanitizeAmount(item?.price) ?? 0,
+      is_food: Boolean(item?.is_food)
+    }));
+
+    renderParsedItems();
+    document.getElementById('parsedBox').style.display = 'flex';
+  }
+
+  function renderParsedItems() {
+    const container = document.getElementById('parsedItemsList');
+    container.replaceChildren();
+
+    currentParsedItems.forEach((item, idx) => {
+      const row = createEl('div', 'parsed-item-row');
+
+      const badge = createEl('span', `food-badge ${item.is_food ? 'is-food' : ''}`, item.is_food ? '🥦食材' : '他');
+      badge.addEventListener('click', () => {
+        currentParsedItems[idx].is_food = !currentParsedItems[idx].is_food;
+        renderParsedItems();
+      });
+
+      const nameInput = document.createElement('input');
+      nameInput.type = 'text';
+      nameInput.maxLength = 100;
+      nameInput.placeholder = '品目名';
+      nameInput.value = item.name;
+      nameInput.addEventListener('change', (ev) => {
+        const nextName = sanitizeText(ev.target.value, 100, '');
+        currentParsedItems[idx].name = nextName;
+        currentParsedItems[idx].is_food = inferIsFoodLocally(nextName);
+        renderParsedItems();
+      });
+
+      const priceInput = document.createElement('input');
+      priceInput.type = 'number';
+      priceInput.min = '0';
+      priceInput.max = String(MAX_AMOUNT);
+      priceInput.value = String(item.price);
+      priceInput.addEventListener('change', (ev) => {
+        currentParsedItems[idx].price = sanitizeAmount(ev.target.value) ?? 0;
+      });
+
+      const delBtn = createEl('button', 'del-btn', '✕');
+      delBtn.type = 'button';
+      delBtn.addEventListener('click', () => {
+        currentParsedItems.splice(idx, 1);
+        renderParsedItems();
+      });
+
+      row.appendChild(badge);
+      row.appendChild(nameInput);
+      row.appendChild(priceInput);
+      row.appendChild(delBtn);
+      container.appendChild(row);
+    });
+  }
+
+  function saveReceiptTransaction() {
+    const store = sanitizeText(document.getElementById('parsedStore').value, 100, '買い物');
+    const rawDate = document.getElementById('parsedDate').value;
+    const date = isValidDateISO(rawDate) ? rawDate : formatDateISO(new Date());
+    const total = sanitizeAmount(document.getElementById('parsedTotal').value);
+    const payMethod = normalizePayMethod(document.getElementById('parsedPayMethod').value);
+
+    if (total === null) {
+      showToast('1円以上の合計金額を入力してください');
+      return;
+    }
+
+    const txId = Date.now();
+    transactions.push({
+      id: txId,
+      type: 'expense',
+      title: store,
+      category: 'レシート支出',
+      payMethod,
+      amount: total,
+      date
+    });
+
+    let foodCount = 0;
+    currentParsedItems.forEach((item, i) => {
+      const cleanName = sanitizeText(item.name, 100, '');
+      if (item.is_food && cleanName) {
+        foods.unshift({
+          id: txId + i + 1,
+          name: cleanName,
+          date,
+          store,
+          consumed: false
+        });
+        foodCount++;
+      }
+    });
+
+    saveAll();
+    resetReceiptForm();
+    showToast(`支出 ¥${total.toLocaleString()}（${PAY_LABELS[payMethod]}）・食材 ${foodCount}件を登録しました`);
+  }
+
+  function pressKey(k) {
+    if (k === 'C') {
+      keypadStr = '0';
+    } else if (/^[0-9]$/.test(k)) {
+      if (keypadStr === '0') keypadStr = k;
+      else if (keypadStr.length < 9) keypadStr += k;
+    }
+    document.getElementById('keypadVal').textContent = Number(keypadStr).toLocaleString();
+  }
+
+  function saveIncome() {
+    const amount = sanitizeAmount(keypadStr);
+    if (amount === null) {
+      showToast('金額を入力してください');
+      return;
+    }
+    transactions.push({
+      id: Date.now(),
+      type: 'income',
+      title: selectedIncomeCat,
+      category: '収入',
+      payMethod: 'other',
+      amount,
+      date: formatDateISO(new Date())
+    });
+    keypadStr = '0';
+    document.getElementById('keypadVal').textContent = '0';
+    saveAll();
+    showToast(`${selectedIncomeCat} ¥${amount.toLocaleString()} を登録しました`);
+  }
+
+  function renderFoods() {
+    const remaining = foods.filter(f => !f.consumed).length;
+    document.getElementById('foodCountLabel').textContent = `残り ${remaining}品`;
+
+    const badge = document.getElementById('foodNavBadge');
+    if (remaining > 0) {
+      badge.textContent = remaining > 99 ? '99+' : String(remaining);
+      badge.style.display = 'inline-block';
+    } else {
+      badge.style.display = 'none';
+    }
+
+    const listEl = document.getElementById('foodList');
+    listEl.replaceChildren();
+
+    if (foods.length === 0) {
+      const empty = createEl('div', '', '登録されている食材はありません');
+      empty.style.cssText = 'text-align:center; color:var(--sub); font-size:12px; margin-top:26px;';
+      listEl.appendChild(empty);
+      return;
+    }
+
+    const sorted = [...foods].sort((a, b) => Number(a.consumed) - Number(b.consumed) || b.id - a.id);
+
+    sorted.forEach(f => {
+      const row = createEl('div', `food-check-item ${f.consumed ? 'consumed' : ''}`);
+
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = Boolean(f.consumed);
+      cb.addEventListener('change', () => toggleFood(f.id));
+
+      const left = createEl('div', 'item-left');
+      left.style.cursor = 'pointer';
+      left.appendChild(createEl('div', 'item-title', f.name));
+      left.appendChild(createEl('div', 'item-meta', `${f.date} 購入${f.store ? '（' + f.store + '）' : ''}`));
+      left.addEventListener('click', () => toggleFood(f.id));
+
+      const delBtn = createEl('button', 'del-btn', '✕');
+      delBtn.type = 'button';
+      delBtn.setAttribute('aria-label', '削除');
+      delBtn.addEventListener('click', () => {
+        foods = foods.filter(item => item.id !== f.id);
+        saveAll();
+        showToast('食材を削除しました');
+      });
+
+      row.appendChild(cb);
+      row.appendChild(left);
+      row.appendChild(delBtn);
+      listEl.appendChild(row);
+    });
+  }
+
+  function toggleFood(id) {
+    const target = foods.find(f => f.id === id);
+    if (target) {
+      target.consumed = !target.consumed;
+      saveAll();
+    }
+  }
+
+  function addManualFood() {
+    const input = document.getElementById('manualFoodInput');
+    const name = sanitizeText(input.value, 100, '');
+    if (!name) {
+      showToast('食材名を入力してください');
+      return;
+    }
+    foods.unshift({
+      id: Date.now(),
+      name,
+      date: formatDateISO(new Date()),
+      store: '手動追加',
+      consumed: false
+    });
+    input.value = '';
+    saveAll();
+    showToast(`「${name}」を追加しました`);
+  }
+
+  function clearConsumedFoods() {
+    const count = foods.filter(f => f.consumed).length;
+    if (count === 0) {
+      showToast('使用済みの食材はありません');
+      return;
+    }
+    openConfirm(`使用済みの食材 ${count} 件をリストから削除しますか？`, () => {
+      foods = foods.filter(f => !f.consumed);
+      saveAll();
+      showToast(`${count}件を削除しました`);
+    });
+  }
+
+  function exportData() {
+    const payload = {
+      schema: 'kakeibo-backup-v2',
+      exportedAt: new Date().toISOString(),
+      transactions,
+      foods
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `kakeibo_backup_${formatDateISO(new Date())}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('JSONファイルを書き出しました');
+  }
+
+  function importData(e) {
+    const file = e.target.files[0];
+    if (!file) return;
+    if (file.size > 10 * 1024 * 1024) {
+      showToast('ファイルサイズが大きすぎます（10MBまで）');
+      e.target.value = '';
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      try {
+        const rawText = String(ev.target.result || '');
+        const parsed = JSON.parse(rawText, stripDangerousKeys);
+        if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.transactions) || !Array.isArray(parsed.foods)) {
+          showToast('不正なバックアップ形式です');
+          return;
+        }
+        const nextTx = loadValidatedTransactions(JSON.stringify(parsed.transactions));
+        const nextFoods = loadValidatedFoods(JSON.stringify(parsed.foods));
+        transactions = nextTx;
+        foods = nextFoods;
+        saveAll();
+        showToast(`復元完了（収支 ${nextTx.length}件 / 食材 ${nextFoods.length}件）`);
+      } catch {
+        showToast('ファイルの読み込みまたは検証に失敗しました');
+      } finally {
+        e.target.value = '';
+      }
+    };
+    reader.readAsText(file);
+  }
+</script>
+</body>
+</html>
